@@ -115,3 +115,85 @@ def write_csv(path, headers: Sequence[str], rows: Iterable[Sequence[str]],
         for row in rows:
             writer.writerow(list(row))
     return path
+
+
+_INT_RE = re.compile(r"^[+-]?\d+$")
+_FLOAT_RE = re.compile(r"^[+-]?(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?$")
+BOOL_TOKENS = {"true", "false", "yes", "no"}
+
+# Accepted date layouts, day-first where ambiguous (common in Pakistan/UK).
+DATE_FORMATS = (
+    "%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y",
+    "%d %b %Y", "%d %B %Y", "%b %d, %Y", "%B %d, %Y",
+    "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%d/%m/%Y %H:%M",
+)
+
+
+def snake_case(name: str) -> str:
+    """Turn a header like ``Full Name (PKR)`` into ``full_name_pkr``."""
+    text = str(name).strip()
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text)  # camelCase -> camel_Case
+    text = re.sub(r"[^0-9a-zA-Z]+", "_", text)
+    text = re.sub(r"_+", "_", text).strip("_").lower()
+    if not text:
+        return "column"
+    if text[0].isdigit():
+        text = "col_" + text
+    return text
+
+
+def unique_headers(headers: Sequence[str]) -> List[str]:
+    """De-duplicate headers by suffixing repeats: name, name_2, name_3."""
+    seen = {}
+    result = []
+    for header in headers:
+        base = header if header else "column"
+        count = seen.get(base, 0) + 1
+        seen[base] = count
+        result.append(base if count == 1 else f"{base}_{count}")
+    return result
+
+
+def parse_bool(value: str):
+    """Return True/False for bool tokens, else None."""
+    token = str(value).strip().lower()
+    if token in ("true", "yes"):
+        return True
+    if token in ("false", "no"):
+        return False
+    return None
+
+
+def parse_int(value: str):
+    text = str(value).strip().replace(",", "")
+    return int(text) if _INT_RE.match(text) else None
+
+
+def parse_float(value: str):
+    text = str(value).strip().replace(",", "").rstrip("%")
+    if not _FLOAT_RE.match(text):
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def parse_date(value: str):
+    """Parse a date in any supported layout; return a date or None."""
+    from datetime import datetime
+
+    text = str(value).strip()
+    for fmt in DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def format_number(value: float) -> str:
+    """Format a float without pointless trailing zeros (12.0 -> '12')."""
+    if value == int(value) and abs(value) < 1e15:
+        return str(int(value))
+    return f"{value:.6f}".rstrip("0").rstrip(".")
