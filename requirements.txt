@@ -1,0 +1,2 @@
+# DataClean has no runtime dependencies; it uses only the Python standard library.
+# For development and tests: pip install pytest
