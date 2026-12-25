@@ -74,3 +74,72 @@ def find_outliers(values: Sequence[float]) -> List[float]:
         return []
     low, high = q1 - 1.5 * iqr, q3 + 1.5 * iqr
     return [v for v in values if v < low or v > high]
+
+
+
+def profile_column(name: str, values: Sequence[str], top_n: int = 5) -> dict:
+    """Profile one column: type, missing, uniques, duplicates, examples."""
+    total = len(values)
+    present = [v for v in values if not is_missing(v)]
+    missing = total - len(present)
+    counter = Counter(v.strip() for v in present)
+    column_type = infer_type(values)
+    profile = {
+        "name": name,
+        "type": column_type,
+        "count": total,
+        "missing": missing,
+        "missing_pct": round(100.0 * missing / total, 2) if total else 0.0,
+        "unique": len(counter),
+        "duplicate_values": sum(c - 1 for c in counter.values() if c > 1),
+        "top_values": [
+            {"value": value, "count": count}
+            for value, count in counter.most_common(top_n)
+        ],
+        "examples": list(dict.fromkeys(v.strip() for v in present))[:top_n],
+    }
+    if column_type in ("int", "float"):
+        numbers = [n for n in (parse_float(v) for v in present) if n is not None]
+        if numbers:
+            profile["numeric"] = numeric_stats(numbers)
+            outliers = find_outliers(numbers)
+            profile["outliers"] = {"count": len(outliers),
+                                   "values": outliers[:20]}
+    if column_type == "date":
+        dates = [d for d in (parse_date(v) for v in present) if d is not None]
+        if dates:
+            profile["date_range"] = {"min": min(dates).isoformat(),
+                                     "max": max(dates).isoformat()}
+    if column_type == "text" and present:
+        lengths = [len(v.strip()) for v in present]
+        profile["text"] = {"min_length": min(lengths),
+                           "max_length": max(lengths),
+                           "mean_length": round(statistics.fmean(lengths), 2)}
+    return profile
+
+
+def profile_dataset(headers: Sequence[str], rows: Sequence[Sequence[str]],
+                    top_n: int = 5, meta: dict | None = None) -> dict:
+    """Profile a whole dataset, including full-row duplicate counts."""
+    columns = []
+    for index, header in enumerate(headers):
+        values = [row[index] if index < len(row) else "" for row in rows]
+        columns.append(profile_column(header, values, top_n=top_n))
+    row_tuples = [tuple(row) for row in rows]
+    duplicate_rows = len(row_tuples) - len(set(row_tuples))
+    empty_rows = sum(1 for row in rows if all(is_missing(c) for c in row))
+    total_cells = len(headers) * len(rows)
+    missing_cells = sum(c["missing"] for c in columns)
+    return {
+        "rows": len(rows),
+        "columns": len(headers),
+        "headers": list(headers),
+        "duplicate_rows": duplicate_rows,
+        "empty_rows": empty_rows,
+        "total_cells": total_cells,
+        "missing_cells": missing_cells,
+        "missing_pct": round(100.0 * missing_cells / total_cells, 2)
+        if total_cells else 0.0,
+        "meta": meta or {},
+        "column_profiles": columns,
+    }
