@@ -1,0 +1,13 @@
+Full Name,City,Age,Score,Phone,Joined Date,Active,Notes
+ Ali Khan ,Lahore,21,88.5,0321-1234567,12/01/2026,yes,Good
+Ayesha Tariq,Karachi,22,91, +92 333 9876543 ,2026-01-15,true,
+Bilal Ahmed,Lahore,,74.25,0300 5551234,03 Feb 2026,yes,Needs practice
+ Ali Khan ,Lahore,21,88.5,0321-1234567,12/01/2026,yes,Good
+Fatima Noor,Islamabad,20,,923451234567,2026/02/20,no,
+Usman Ali,  Faisalabad ,23,67,0345-7654321,25-02-2026,yes,Average
+Hira Shahid,Karachi,21,95.5,12345,01/03/2026,true,Excellent
+Ahmed Raza,Multan,24,59.75,,10 Mar 2026,false,Weak maths
+Zainab Iqbal,Lahore,22,82,0312 3456789,2026-03-12,yes,
+Omar Farooq,Peshawar,999,40,0333-1112223,15/03/2026,no,Age looks wrong
+,,,,,,,
+Maryam Aslam,Rawalpindi,20,77.5,0301-2223334,18 Mar 2026,yes,Steady
