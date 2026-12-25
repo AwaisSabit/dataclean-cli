@@ -149,3 +149,96 @@ def fill_missing(headers, rows, strategy: str = "mode", constant: str = "",
                 row[i] = fill
                 changed += 1
     return headers, rows, changed
+
+
+_DATE_HINTS = ("date", "dob", "joined", "created", "updated", "birth", "day")
+_PHONE_HINTS = ("phone", "mobile", "contact", "tel", "whatsapp", "cell")
+
+
+def _column_matches(header: str, hints) -> bool:
+    lowered = header.lower()
+    return any(hint in lowered for hint in hints)
+
+
+def normalise_dates(headers, rows, columns: Optional[Sequence[str]] = None):
+    """Rewrite parseable dates to ISO ``YYYY-MM-DD`` in date-like columns.
+
+    A column qualifies when its name hints at a date or most values parse
+    as dates. Unparseable values are left untouched.
+    """
+    headers, rows = _copy(headers, rows)
+    changed = 0
+    for i, header in enumerate(headers):
+        if columns is not None and header not in columns:
+            continue
+        values = [r[i] for r in rows if not is_missing(r[i])]
+        if not values:
+            continue
+        parseable = sum(1 for v in values if parse_date(v) is not None)
+        if columns is None and not _column_matches(header, _DATE_HINTS) \
+                and parseable / len(values) < 0.8:
+            continue
+        for row in rows:
+            if is_missing(row[i]):
+                continue
+            parsed = parse_date(row[i])
+            if parsed is not None and parsed.isoformat() != row[i].strip():
+                row[i] = parsed.isoformat()
+                changed += 1
+    return headers, rows, changed
+
+
+def normalise_phone(value: str) -> Tuple[str, bool]:
+    """Normalise one phone number. Returns ``(value, flagged)``.
+
+    Pakistani mobiles become ``+92 3XX XXXXXXX`` (from 03XX..., 92 3XX... or
+    +92...). Other clear international numbers (``+`` plus 7-15 digits) are
+    kept in compact ``+digits`` form. Anything ambiguous is returned
+    unchanged with ``flagged=True`` so callers can report it, never guessed.
+    """
+    original = str(value).strip()
+    if is_missing(original):
+        return original, False
+    digits = re.sub(r"\D", "", original)
+    # Pakistani mobile: 03XXXXXXXXX (11 digits)
+    if re.fullmatch(r"03\d{9}", digits):
+        national = digits[1:]
+        return f"+92 {national[:3]} {national[3:]}", False
+    # Pakistani mobile without trunk zero: 3XXXXXXXXX (10 digits)
+    if re.fullmatch(r"3\d{9}", digits):
+        return f"+92 {digits[:3]} {digits[3:]}", False
+    # Pakistani with country code: 923XXXXXXXXX (12 digits)
+    if re.fullmatch(r"923\d{9}", digits):
+        national = digits[2:]
+        return f"+92 {national[:3]} {national[3:]}", False
+    # Generic international, explicitly given with a leading +
+    if original.startswith("+") and 7 <= len(digits) <= 15:
+        return "+" + digits, False
+    return original, True
+
+
+def normalise_phones(headers, rows, columns: Optional[Sequence[str]] = None):
+    """Normalise phone-like columns. Returns (headers, rows, changed, flagged).
+
+    *flagged* lists ``{"column", "value"}`` for numbers left unchanged
+    because they were ambiguous.
+    """
+    headers, rows = _copy(headers, rows)
+    changed = 0
+    flagged = []
+    for i, header in enumerate(headers):
+        if columns is not None:
+            if header not in columns:
+                continue
+        elif not _column_matches(header, _PHONE_HINTS):
+            continue
+        for row in rows:
+            if is_missing(row[i]):
+                continue
+            new, is_flagged = normalise_phone(row[i])
+            if is_flagged:
+                flagged.append({"column": header, "value": row[i]})
+            elif new != row[i]:
+                row[i] = new
+                changed += 1
+    return headers, rows, changed, flagged
