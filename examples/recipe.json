@@ -1,0 +1,1 @@
+{"dedupe":true,"fill_missing":{"columns":["Age","Score"],"strategy":"median"},"normalise_dates":true,"normalise_phones":true,"remove_empty_columns":true,"remove_empty_rows":true,"snake_case_headers":true,"trim":true}
