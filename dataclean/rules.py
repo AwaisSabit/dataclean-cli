@@ -1,0 +1,101 @@
+"""Individual cleaning rules.
+
+Each rule takes ``(headers, rows)`` and returns ``(headers, rows, changed)``
+where *changed* counts cells (or rows/columns, as documented) it touched.
+Rules never mutate their input.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+import statistics
+from collections import Counter
+from typing import List, Optional, Sequence, Tuple
+
+from .profiler import infer_type
+from .utils import (format_number, is_missing, parse_date, parse_float,
+                    snake_case, unique_headers)
+
+Headers = List[str]
+Rows = List[List[str]]
+
+
+def _copy(headers, rows) -> Tuple[Headers, Rows]:
+    return list(headers), copy.deepcopy([list(r) for r in rows])
+
+
+def trim_whitespace(headers, rows):
+    """Strip leading/trailing space and collapse inner runs of spaces."""
+    headers, rows = _copy(headers, rows)
+    changed = 0
+    for row in rows:
+        for i, cell in enumerate(row):
+            cleaned = re.sub(r"\s+", " ", str(cell)).strip()
+            if cleaned != cell:
+                row[i] = cleaned
+                changed += 1
+    return headers, rows, changed
+
+
+def remove_empty_rows(headers, rows):
+    """Drop rows where every cell is missing. Changed = rows removed."""
+    headers, rows = _copy(headers, rows)
+    kept = [r for r in rows if not all(is_missing(c) for c in r)]
+    return headers, kept, len(rows) - len(kept)
+
+
+def remove_empty_columns(headers, rows):
+    """Drop columns where every cell is missing. Changed = columns removed."""
+    headers, rows = _copy(headers, rows)
+    keep = [i for i in range(len(headers))
+            if any(not is_missing(row[i]) for row in rows)] if rows else list(range(len(headers)))
+    new_headers = [headers[i] for i in keep]
+    new_rows = [[row[i] for i in keep] for row in rows]
+    return new_headers, new_rows, len(headers) - len(keep)
+
+
+def dedupe_rows(headers, rows):
+    """Remove exact duplicate rows, keeping the first. Changed = rows removed."""
+    headers, rows = _copy(headers, rows)
+    seen = set()
+    kept = []
+    for row in rows:
+        key = tuple(row)
+        if key not in seen:
+            seen.add(key)
+            kept.append(row)
+    return headers, kept, len(rows) - len(kept)
+
+
+def rename_headers_snake_case(headers, rows):
+    """Rename headers to unique snake_case. Changed = headers renamed."""
+    headers, rows = _copy(headers, rows)
+    new_headers = unique_headers([snake_case(h) for h in headers])
+    changed = sum(1 for old, new in zip(headers, new_headers) if old != new)
+    return new_headers, rows, changed
+
+
+def normalise_case(headers, rows, mode: str = "lower",
+                   columns: Optional[Sequence[str]] = None):
+    """Lower/upper/title-case text columns (all text columns by default)."""
+    if mode not in ("lower", "upper", "title"):
+        raise ValueError(f"Unknown case mode: {mode!r} (use lower, upper or title)")
+    headers, rows = _copy(headers, rows)
+    transform = {"lower": str.lower, "upper": str.upper, "title": str.title}[mode]
+    targets = []
+    for i, header in enumerate(headers):
+        if columns is not None:
+            if header in columns:
+                targets.append(i)
+        elif infer_type([r[i] for r in rows]) == "text":
+            targets.append(i)
+    changed = 0
+    for row in rows:
+        for i in targets:
+            if not is_missing(row[i]):
+                new = transform(row[i])
+                if new != row[i]:
+                    row[i] = new
+                    changed += 1
+    return headers, rows, changed
