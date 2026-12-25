@@ -99,3 +99,53 @@ def normalise_case(headers, rows, mode: str = "lower",
                     row[i] = new
                     changed += 1
     return headers, rows, changed
+
+
+FILL_STRATEGIES = ("mean", "median", "mode", "constant", "drop")
+
+
+def _fill_value(values: List[str], strategy: str, constant: str):
+    present = [v for v in values if not is_missing(v)]
+    if strategy == "constant":
+        return constant
+    if not present:
+        return None
+    if strategy == "mode":
+        return Counter(v.strip() for v in present).most_common(1)[0][0]
+    numbers = [n for n in (parse_float(v) for v in present) if n is not None]
+    if not numbers:
+        return None  # mean/median only make sense for numeric columns
+    if strategy == "mean":
+        return format_number(statistics.fmean(numbers))
+    if strategy == "median":
+        return format_number(statistics.median(numbers))
+    return None
+
+
+def fill_missing(headers, rows, strategy: str = "mode", constant: str = "",
+                 columns: Optional[Sequence[str]] = None):
+    """Fill missing cells by mean/median/mode/constant, or drop those rows.
+
+    With ``strategy="drop"`` any row missing a value in a target column is
+    removed and *changed* counts removed rows; otherwise it counts cells
+    filled. Mean/median skip non-numeric columns (left missing, not faked).
+    """
+    if strategy not in FILL_STRATEGIES:
+        raise ValueError(
+            f"Unknown fill strategy: {strategy!r} (use {', '.join(FILL_STRATEGIES)})")
+    headers, rows = _copy(headers, rows)
+    targets = [i for i, h in enumerate(headers)
+               if columns is None or h in columns]
+    if strategy == "drop":
+        kept = [r for r in rows if all(not is_missing(r[i]) for i in targets)]
+        return headers, kept, len(rows) - len(kept)
+    changed = 0
+    for i in targets:
+        fill = _fill_value([r[i] for r in rows], strategy, constant)
+        if fill is None:
+            continue
+        for row in rows:
+            if is_missing(row[i]):
+                row[i] = fill
+                changed += 1
+    return headers, rows, changed
