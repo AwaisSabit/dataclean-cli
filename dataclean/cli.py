@@ -90,3 +90,119 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--html", metavar="PATH",
                         help="write standalone HTML report to PATH")
     return parser
+
+
+
+def _say(args, message: str) -> None:
+    if not getattr(args, "quiet", False):
+        print(message)
+
+
+def _cmd_profile(args) -> int:
+    headers, rows, meta = read_csv(args.input)
+    profile = profile_dataset(headers, rows, top_n=args.top, meta=meta)
+    _say(args, format_profile_text(profile))
+    if args.json:
+        write_json_report(args.json, profile)
+        _say(args, f"\nJSON report written to {args.json}")
+    if args.html:
+        write_html_report(args.html, profile,
+                          title=f"DataClean profile: {Path(args.input).name}")
+        _say(args, f"HTML report written to {args.html}")
+    return 0
+
+
+def _cmd_report(args) -> int:
+    headers, rows, meta = read_csv(args.input)
+    profile = profile_dataset(headers, rows, top_n=args.top, meta=meta)
+    wrote = False
+    if args.json:
+        write_json_report(args.json, profile)
+        _say(args, f"JSON report written to {args.json}")
+        wrote = True
+    if args.html:
+        write_html_report(args.html, profile,
+                          title=f"DataClean report: {Path(args.input).name}")
+        _say(args, f"HTML report written to {args.html}")
+        wrote = True
+    if not wrote:
+        print(json.dumps(profile, indent=2, ensure_ascii=False))
+    return 0
+
+
+def _config_from_args(args) -> CleanConfig:
+    config = load_config(args.config) if args.config else CleanConfig()
+    # Explicit flags override the recipe file.
+    if args.no_trim:
+        config.trim = False
+    if args.no_dedupe:
+        config.dedupe = False
+    if args.no_dates:
+        config.normalise_dates = False
+    if args.no_phones:
+        config.normalise_phones = False
+    if args.snake_case:
+        config.snake_case_headers = True
+    if args.remove_empty_columns:
+        config.remove_empty_columns = True
+    if args.case:
+        config.normalise_case = args.case
+    if args.fill:
+        config.fill_strategy = args.fill
+        config.fill_value = args.fill_value
+    config.validate()
+    return config
+
+
+def _cmd_clean(args) -> int:
+    headers, rows, meta = read_csv(args.input)
+    config = _config_from_args(args)
+    result = clean_dataset(headers, rows, config)
+    summary = result.summary()
+    if args.verbose and not args.quiet:
+        print(format_profile_text(result.before))
+        print()
+    _say(args, format_clean_text(summary))
+    if args.dry_run:
+        _say(args, "\nDry run: nothing was written.")
+        return 0
+    output = args.output or str(Path(args.input).with_suffix(".cleaned.csv"))
+    if Path(output).resolve() == Path(args.input).resolve():
+        raise DataCleanError("Output path must differ from the input file")
+    write_csv(output, result.headers, result.rows)
+    _say(args, f"\nCleaned CSV written to {output}")
+    if args.report:
+        payload = {"input": str(args.input), "output": output,
+                   "meta": meta, "summary": summary,
+                   "before": result.before, "after": result.after}
+        write_json_report(args.report, payload)
+        _say(args, f"JSON report written to {args.report}")
+    if args.html:
+        write_html_report(args.html, result.after, clean_summary=summary,
+                          title=f"DataClean clean report: "
+                                f"{Path(args.input).name}")
+        _say(args, f"HTML report written to {args.html}")
+    return 0
+
+
+_COMMANDS = {"profile": _cmd_profile, "clean": _cmd_clean, "report": _cmd_report}
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.print_help()
+        return 2
+    try:
+        return _COMMANDS[args.command](args)
+    except DataCleanError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
